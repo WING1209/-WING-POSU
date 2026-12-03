@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>縦掛け看板デザイナー</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;900&family=Noto+Serif+JP:wght@400;900&family=Dela+Gothic+One&family=M+PLUS+Rounded+1c:wght@400;900&display=swap">
+<style>
+:root{--bg:#f1f3f2;--sf:#fff;--ink:#1b2320;--ln:#cdd5d0;--ac:#16409a;--ac2:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#14181a;--sf:#1d2326;--ink:#e8eeee;--ln:#333d40;--ac:#6c9cff;--ac2:#0b1530}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Hiragino Sans","Noto Sans JP","Yu Gothic UI",sans-serif}
+main{display:grid;grid-template-columns:minmax(0,1fr) 370px;gap:14px;padding:14px;max-width:1240px;margin:auto}
+@media(max-width:820px){main{grid-template-columns:1fr}}
+.stage{background:repeating-conic-gradient(#0001 0 25%,#0000 0 50%) 0 0/16px 16px;border:1px solid var(--ln);border-radius:8px;padding:12px;display:flex;justify-content:center;position:sticky;top:0;align-self:start}
+canvas{max-width:100%;max-height:88vh;width:auto;height:auto;box-shadow:0 2px 14px #0005;touch-action:none;background:#fff}
+fieldset{background:var(--sf);border:1px solid var(--ln);border-radius:8px;margin:0 0 10px;padding:8px 12px 12px}
+legend{font-weight:700;padding:0 6px}
+label{display:grid;grid-template-columns:92px 1fr;align-items:center;gap:6px;margin:4px 0}
+input,select,textarea,button{font:inherit;color:var(--ink);background:var(--sf);border:1px solid var(--ln);border-radius:6px;padding:4px 6px;min-width:0}
+input[type=range]{padding:0}input[type=color]{padding:0;height:28px;width:60px}input[type=checkbox]{justify-self:start}
+button{cursor:pointer;margin:2px 2px 2px 0}button.on,button.pri{background:var(--ac);color:var(--ac2);border-color:var(--ac)}
+#props b{display:block;margin:10px 0 2px;border-top:1px solid var(--ln);padding-top:8px}
+#msg{min-height:1.5em;color:var(--ac);font-size:13px}
+</style></head><body>
+<main>
+<section class="stage"><canvas id="cv"></canvas></section>
+<aside>
+<fieldset><legend>看板</legend>
+<label>レイアウト<select id="pre"></select></label>
+<label>幅 (mm)<input id="bw" type="number" value="400" min="50"></label>
+<label>高さ (mm)<input id="bh" type="number" value="1500" min="50"></label>
+<small>キャンバスのマスをクリックで選択、ドラッグで移動できます。</small><br><button id="sv">作業を保存(.json)</button><button id="ld">読み込み</button><input id="lf" type="file" accept=".json,application/json" hidden></fieldset>
+<fieldset><legend>マス一覧</legend><div id="list"></div>
+<button id="add">＋追加</button><button id="up">前面へ</button><button id="dn">背面へ</button><button id="del">削除</button></fieldset>
+<fieldset><legend>選択中のマス</legend><div id="props"></div></fieldset>
+<fieldset><legend>書き出し</legend>
+<label>.ai解像度<select id="dpi"><option value="100">100dpi</option><option value="150" selected>150dpi</option><option value="300">300dpi</option></select></label>
+<label>塗り足し (mm)<input id="bl" type="number" value="3" min="0" step=".5"></label><label>トンボ<input id="tb" type="checkbox" checked></label><label>フォント登録<input id="ff" type="file" accept=".ttf,.otf"></label><label>文字をアウトライン化<input id="ol" type="checkbox"></label><small>アウトライン化は、登録したフォント(TTF/OTF)を使う文字だけが対象です。</small><br><button id="ai" class="pri">.ai 書き出し</button><button id="pdf" class="pri">確認用PDF</button>
+<div id="msg" role="status"></div></fieldset>
+</aside></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/opentype.js/1.3.4/opentype.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), cv=$('cv');
+const F=[['"Noto Sans JP",sans-serif','ゴシック'],['"Noto Serif JP",serif','明朝'],['"Dela Gothic One",sans-serif','極太ゴシック'],['"M PLUS Rounded 1c",sans-serif','丸ゴシック']];
+let B={w:400,h:1500},cells=[],sel=0,drag=null,ufn=0;const UF={};
+const rd=b=>new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result);f.readAsDataURL(b)}),ld=u=>new Promise((ok,ng)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=ng;i.src=u});
+const st=m=>$('msg').textContent=m;
+const mk=(n,x,y,w,h,o={})=>({n,x,y,w,h,fill:'#16409a',fillOn:true,bg:null,fg:null,...o,t:{s:'',color:'#f2c500',font:F[0][0],size:60,fit:true,vert:false,bold:true,dx:0,dy:0,...(o.t||{})}});
+const W='#ffffff',T=(s,o={})=>({fillOn:false,t:{s,...o}});
+const PRE={
+'縦書き名前＋写真上':()=>[mk('背景',0,0,1,1),mk('顔写真',.04,.02,.92,.34,{fill:'#4a8bd0'}),mk('政党',.66,.03,.3,.09,T('政党名',{color:W})),mk('名前',.06,.4,.58,.54,T('山田太郎',{vert:true})),mk('肩書',.68,.4,.26,.36,T('〇〇市議会議員',{vert:true})),mk('ふりがな',.72,.78,.2,.16,T('やまだたろう',{vert:true,bold:false}))],
+'横書き名前＋写真上':()=>[mk('背景',0,0,1,1),mk('顔写真',0,0,1,.55,{fill:'#4a8bd0'}),mk('肩書',.05,.57,.9,.08,T('〇〇市議会議員',{color:W})),mk('名前',.05,.66,.9,.22,T('山田 太郎')),mk('スローガン',.05,.9,.9,.07,T('暮らしを守る',{color:W,bold:false}))],
+'上下帯＋写真中央':()=>[mk('背景',0,0,1,1),mk('上帯',0,0,1,.13,T('〇〇市議会議員')),mk('顔写真',.06,.15,.88,.47,{fill:'#4a8bd0'}),mk('名前',.06,.64,.88,.24,T('山田 太郎')),mk('ふりがな',.06,.89,.88,.07,T('やまだ たろう',{color:W,bold:false}))],
+'写真全面＋名前帯':()=>[mk('写真',0,0,1,1,{fill:'#4a8bd0'}),mk('帯',0,.74,1,.26,{fill:'#16409acc',t:{s:'山田 太郎'}}),mk('肩書',.04,.02,.92,.07,{fillOn:false,t:{s:'〇〇市議会議員',color:W}})]};
+Object.keys(PRE).forEach(k=>$('pre').add(new Option(k)));
+function apply(){cells=PRE[$('pre').value]();sel=Math.min(1,cells.length-1);list();panel();redraw()}
+
+/* ---------- 描画 ---------- */
+function drawImg(c,s,x,y,w,h){const im=s&&s.im;if(!im||!im.naturalWidth)return;const iw=im.naturalWidth,ih=im.naturalHeight,a=w/h;let sw,sh;
+ if(iw/ih>a){sh=ih;sw=ih*a}else{sw=iw;sh=iw/a}sw/=s.z;sh/=s.z;
+ const sx=Math.min(Math.max(s.cx*iw-sw/2,0),iw-sw),sy=Math.min(Math.max(s.cy*ih-sh/2,0),ih-sh);c.drawImage(im,sx,sy,sw,sh,x,y,w,h)}
+function drawText(c,t,x,y,w,h,k){if(!t.s)return;const L=t.s.split('\n'),fn=p=>`${t.bold&&!UF[t.font]?900:400} ${p}px ${t.font}`;let sz=t.size*k;
+ if(t.fit){if(t.vert){sz=Math.min(w/(L.length*1.15),h/(Math.max(...L.map(l=>[...l].length))*1.05))}else{c.font=fn(100);sz=Math.min(h/(L.length*1.25),w/Math.max(...L.map(l=>c.measureText(l).width))*100)}sz*=.95}
+ c.save();c.beginPath();c.rect(x,y,w,h);c.clip();c.fillStyle=t.color;c.textAlign='center';c.textBaseline='middle';c.font=fn(sz);
+ const cx=x+w/2+t.dx*w,cy=y+h/2+t.dy*h;
+ if(t.vert){const cw=sz*1.15,lh=sz*1.05;L.forEach((l,i)=>{const X=cx+((L.length-1)/2-i)*cw,G=[...l];G.forEach((g,j)=>{const Y=cy+(j-(G.length-1)/2)*lh;
+  if('ー―－—（）()「」'.includes(g)){c.save();c.translate(X,Y);c.rotate(Math.PI/2);c.fillText(g,0,0);c.restore()}else c.fillText(g,X,Y)})})}
+ else L.forEach((l,i)=>c.fillText(l,cx,cy+(i-(L.length-1)/2)*sz*1.25));c.restore()}
+const layers=c=>[(g,x,y,w,h)=>drawImg(g,c.bg,x,y,w,h),(g,x,y,w,h)=>drawImg(g,c.fg,x,y,w,h),(g,x,y,w,h,k)=>drawText(g,c.t,x,y,w,h,k)];
+function draw(){cv.width=B.w;cv.height=B.h;const g=cv.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,B.w,B.h);
+ cells.forEach(c=>{const x=c.x*B.w,y=c.y*B.h,w=c.w*B.w,h=c.h*B.h;if(c.fillOn){g.fillStyle=c.fill;g.fillRect(x,y,w,h)}
+  g.save();g.beginPath();g.rect(x,y,w,h);g.clip();layers(c).forEach(f=>f(g,x,y,w,h,1));g.restore()});
+ const c=cells[sel];if(c){g.strokeStyle='#ff2d95';g.lineWidth=Math.max(2,B.w/180);g.setLineDash([12,8]);g.strokeRect(c.x*B.w,c.y*B.h,c.w*B.w,c.h*B.h)}}
+async function fonts(){try{const s=cells.map(c=>c.t.s).join('');await Promise.all([...new Set(cells.map(c=>c.t.font))].map(f=>document.fonts.load('900 40px '+f,s)))}catch(e){}}
+async function redraw(){await fonts();draw()}
+
+/* ---------- 操作 ---------- */
+cv.onpointerdown=e=>{const r=cv.getBoundingClientRect(),px=(e.clientX-r.left)/r.width,py=(e.clientY-r.top)/r.height;let i=-1;
+ for(let j=cells.length-1;j>=0;j--){const c=cells[j];if(px>=c.x&&px<=c.x+c.w&&py>=c.y&&py<=c.y+c.h){i=j;break}}
+ if(i<0)return;sel=i;drag={px,py,x:cells[i].x,y:cells[i].y};cv.setPointerCapture(e.pointerId);list();draw()};
+cv.onpointermove=e=>{if(!drag)return;const r=cv.getBoundingClientRect(),c=cells[sel];c.x=drag.x+(e.clientX-r.left)/r.width-drag.px;c.y=drag.y+(e.clientY-r.top)/r.height-drag.py;draw()};
+cv.onpointerup=()=>{if(drag){drag=null;panel()}};
+$('pre').onchange=()=>{if(confirm('現在のデザインを破棄して、レイアウトを適用しますか?'))apply()};
+$('bw').oninput=e=>{B.w=Math.max(50,+e.target.value||400);draw()};
+$('bh').oninput=e=>{B.h=Math.max(50,+e.target.value||1500);draw()};
+$('add').onclick=()=>{cells.push(mk('マス'+(cells.length+1),.1,.1,.5,.2,T('テキスト')));sel=cells.length-1;list();panel();redraw()};
+$('del').onclick=()=>{if(cells.length){cells.splice(sel,1);sel=Math.max(0,sel-1);list();panel();draw()}};
+const mv=d=>{const j=sel+d;if(j<0||j>=cells.length)return;[cells[sel],cells[j]]=[cells[j],cells[sel]];sel=j;list();draw()};
+$('up').onclick=()=>mv(1);$('dn').onclick=()=>mv(-1);
+function list(){const L=$('list');L.innerHTML='';cells.forEach((c,i)=>{const b=document.createElement('button');b.textContent=c.n;b.className=i==sel?'on':'';b.onclick=()=>{sel=i;list();panel();draw()};L.appendChild(b)})}
+
+function panel(){const P=$('props'),c=cells[sel];P.innerHTML='';if(!c)return;
+ const row=(lab,type,get,set,at={})=>{const l=document.createElement('label'),i=document.createElement(type=='select'?'select':type=='textarea'?'textarea':'input');l.textContent=lab;
+  if(type=='select')at.o.forEach(o=>i.add(new Option(o[1],o[0])));else if(type!='textarea'){i.type=type;for(const k in at)i.setAttribute(k,at[k])}else i.rows=2;
+  const ck=type=='checkbox';ck?i.checked=get():i.value=get();
+  i.oninput=()=>{set(ck?i.checked:['number','range'].includes(type)?+i.value:i.value);if(lab=='名前'){list()}redraw()};l.appendChild(i);P.appendChild(l)};
+ const btn=(t,f)=>{const b=document.createElement('button');b.textContent=t;b.onclick=f;P.appendChild(b)};
+ const pc=(k,m=1)=>[()=>+(c[k]*100).toFixed(1),v=>c[k]=v/100];
+ row('名前','text',()=>c.n,v=>c.n=v);
+ [['X (%)','x'],['Y (%)','y'],['幅 (%)','w'],['高さ (%)','h']].forEach(([l,k])=>row(l,'number',...pc(k),{step:.5}));
+ row('塗り色','color',()=>c.fill.slice(0,7),v=>c.fill=v);row('塗りあり','checkbox',()=>c.fillOn,v=>c.fillOn=v);
+ const slot=(key,title)=>{const h=document.createElement('b');h.textContent=title;P.appendChild(h);
+  const f=document.createElement('input');f.type='file';f.accept='image/*';
+  f.onchange=async()=>{const file=f.files[0];if(!file)return;const src=await rd(file);c[key]={im:await ld(src),src,z:1,cx:.5,cy:.5,png:file.type=='image/png'};panel();redraw()};P.appendChild(f);
+  const s=c[key];if(!s)return;
+  row('拡大','range',()=>s.z,v=>s.z=v,{min:1,max:8,step:.05});row('横位置','range',()=>s.cx,v=>s.cx=v,{min:0,max:1,step:.005});row('縦位置','range',()=>s.cy,v=>s.cy=v,{min:0,max:1,step:.005});
+  btn('顔を自動検出して配置',async()=>{st('顔を検出中…(初回はモデル読込に時間がかかります)');
+   try{const r=await face(s.im);if(!r)return st('顔を検出できませんでした。拡大・位置スライダーで調整してください。');frame(c,s,r);panel();draw();st('顔を検出して配置しました。')}catch(e){st('顔検出に失敗しました: '+e.message)}});
+  btn('人物だけ切り抜く(背景を消す)',async()=>{st('背景を除去中…(初回はAIモデルの読込に時間がかかります)');
+   try{const m=await import('https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.5.5/+esm'),z=Math.min(1,2000/Math.max(s.im.naturalWidth,s.im.naturalHeight)),q=document.createElement('canvas');
+    q.width=Math.round(s.im.naturalWidth*z);q.height=Math.round(s.im.naturalHeight*z);q.getContext('2d').drawImage(s.im,0,0,q.width,q.height);
+    const out=await m.removeBackground(await new Promise(r=>q.toBlob(r,'image/png')));
+    s.src=await rd(out);s.im=await ld(s.src);s.png=true;panel();draw();st('背景を除去しました。')}catch(e){console.error(e);st('背景除去に失敗しました: '+e.message)}});
+  btn('画像を削除',()=>{c[key]=null;panel();draw()})};
+ slot('bg','背景画像(JPEGなど)');slot('fg','前面画像(顔写真など)');
+ const t=c.t,h=document.createElement('b');h.textContent='文字';P.appendChild(h);
+ row('テキスト','textarea',()=>t.s,v=>t.s=v);row('文字色','color',()=>t.color,v=>t.color=v);
+ row('フォント','select',()=>t.font,v=>t.font=v,{o:F});row('自動フィット','checkbox',()=>t.fit,v=>t.fit=v);
+ row('サイズ (mm)','number',()=>t.size,v=>t.size=v,{min:1});row('縦書き','checkbox',()=>t.vert,v=>t.vert=v);row('太字','checkbox',()=>t.bold,v=>t.bold=v);
+ row('横ずらし','range',()=>t.dx,v=>t.dx=v,{min:-.5,max:.5,step:.01});row('縦ずらし','range',()=>t.dy,v=>t.dy=v,{min:-.5,max:.5,step:.01})}
+
+/* ---------- 顔検出(ブラウザ内で処理) ---------- */
+const loadJs=u=>new Promise((ok,ng)=>{const s=document.createElement('script');s.src=u;s.onload=ok;s.onerror=()=>ng(new Error('ライブラリを読み込めません'));document.head.appendChild(s)});
+async function face(im){
+ if('FaceDetector' in window){try{const r=await new FaceDetector().detect(im);if(r.length){const b=r.sort((a,b)=>b.boundingBox.width-a.boundingBox.width)[0].boundingBox;return{x:b.x,y:b.y,w:b.width,h:b.height}}}catch(e){}}
+ const base='https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/';
+ if(!window.faceapi)await loadJs(base+'dist/face-api.js');
+ if(!faceapi.nets.tinyFaceDetector.params)await faceapi.nets.tinyFaceDetector.loadFromUri(base+'model/');
+ const d=await faceapi.detectAllFaces(im,new faceapi.TinyFaceDetectorOptions({inputSize:608,scoreThreshold:.4}));
+ if(!d.length)return null;const b=d.sort((a,b)=>b.box.area-a.box.area)[0].box;return{x:b.x,y:b.y,w:b.width,h:b.height}}
+function frame(c,s,f){const iw=s.im.naturalWidth,ih=s.im.naturalHeight,a=c.w*B.w/(c.h*B.h),base=iw/ih>a?ih*a:iw;
+ s.cx=(f.x+f.w/2)/iw;s.cy=(f.y+f.h*.95)/ih;s.z=Math.max(1,Math.min(8,base/(f.w*2.6)))}
+
+/* ---------- 書き出し(PDF互換 .ai / 確認用PDF) ---------- */
+function outline(d,c,fo,mx,my,mw,mh){
+ const t=c.t,L=t.s.split('\n'),k=d.internal.scaleFactor,PH=d.internal.pageSize.getHeight(),adv=(s,p)=>fo.getAdvanceWidth(s,p);
+ let sz=t.size;
+ if(t.fit){sz=t.vert?Math.min(mw/(L.length*1.15),mh/(Math.max(...L.map(l=>[...l].length))*1.05)):Math.min(mh/(L.length*1.25),mw/Math.max(...L.map(l=>adv(l,100)))*100);sz*=.95}
+ const cx=mx+mw/2+t.dx*mw,cy=my+mh/2+t.dy*mh,base=sz*(fo.ascender+fo.descender)/2/fo.unitsPerEm;
+ const glyph=(ch,X,Y,rot)=>{const w=adv(ch,sz),p=fo.getPath(ch,X-w/2,Y+base,sz);let cur=[0,0];
+  const T=(x,y)=>{if(rot){const a=x-X,b=y-Y;x=X-b;y=Y+a}return[(x*k).toFixed(3),((PH-y)*k).toFixed(3)]};
+  const q=(a,b)=>[a[0]+2/3*(b[0]-a[0]),a[1]+2/3*(b[1]-a[1])],o=[];
+  for(const m of p.commands){
+   if(m.type=='M'||m.type=='L'){o.push(T(m.x,m.y).join(' ')+(m.type=='M'?' m':' l'));cur=[m.x,m.y]}
+   else if(m.type=='C'){o.push([T(m.x1,m.y1),T(m.x2,m.y2),T(m.x,m.y)].map(a=>a.join(' ')).join(' ')+' c');cur=[m.x,m.y]}
+   else if(m.type=='Q'){const a=q(cur,[m.x1,m.y1]),b=q([m.x,m.y],[m.x1,m.y1]);o.push([T(...a),T(...b),T(m.x,m.y)].map(v=>v.join(' ')).join(' ')+' c');cur=[m.x,m.y]}
+   else if(m.type=='Z')o.push('h')}
+  if(o.length)d.internal.write(o.join('\n')+'\nf')};
+ if(t.vert){const cw=sz*1.15,lh=sz*1.05;L.forEach((l,i)=>{const X=cx+((L.length-1)/2-i)*cw,G=[...l];G.forEach((ch,j)=>glyph(ch,X,cy+(j-(G.length-1)/2)*lh,'ー―－—（）()「」'.includes(ch)))})}
+ else L.forEach((l,i)=>{const Y=cy+(i-(L.length-1)/2)*sz*1.25;let X=cx-adv(l,sz)/2;for(const ch of l){glyph(ch,X+adv(ch,sz)/2,Y,false);X+=adv(ch,sz)}})}
+async function exp(ext,dpi){
+ if(!window.jspdf)return st('PDFライブラリを読み込めません。ネットワークを確認してください。');
+ st('書き出し中…');await fonts();
+ try{const bl=Math.max(0,+$('bl').value||0),tb=$('tb').checked,g=Math.max(bl,tb?3:0),ox=tb?g+9:bl;
+  const d=new jspdf.jsPDF({unit:'mm',format:[B.w+2*ox,B.h+2*ox],orientation:B.w>B.h?'l':'p'});
+  for(const c of cells){const mx=ox+c.x*B.w,my=ox+c.y*B.h,mw=c.w*B.w,mh=c.h*B.h;if(mw<=0||mh<=0)continue;
+   const e=[c.x<=.0005,c.y<=.0005,c.x+c.w>=.9995,c.y+c.h>=.9995].map(v=>v?bl:0),ex=mx-e[0],ey=my-e[1],ew=mw+e[0]+e[2],eh=mh+e[1]+e[3];
+   if(c.fillOn){d.setFillColor(c.fill.slice(0,7));d.rect(ex,ey,ew,eh,'F')}
+   const ls=layers(c);
+   for(let i=0;i<3;i++){if((i==0&&!c.bg)||(i==1&&!c.fg)||(i==2&&!c.t.s))continue;
+    if(i==2&&$('ol').checked&&UF[c.t.font]){d.setFillColor(c.t.color);outline(d,c,UF[c.t.font],mx,my,mw,mh);continue}
+    const r=i<2?[ex,ey,ew,eh]:[mx,my,mw,mh],k=Math.min(dpi/25.4,Math.sqrt(1.6e7/(r[2]*r[3]))),W=Math.max(1,Math.round(r[2]*k)),H=Math.max(1,Math.round(r[3]*k)),q=document.createElement('canvas');
+    q.width=W;q.height=H;ls[i](q.getContext('2d'),0,0,W,H,k);
+    d.addImage(q,i==0||(i==1&&!c.fg.png)?'JPEG':'PNG',r[0],r[1],r[2],r[3],undefined,'FAST')}}
+  if(tb){d.setDrawColor(0,0,0);d.setLineWidth(.15);const X=[ox,ox+B.w],Y=[ox,ox+B.h],N=8;
+   X.forEach((x,i)=>Y.forEach((y,j)=>{const sx=i?1:-1,sy=j?1:-1;d.line(x+sx*g,y,x+sx*(g+N),y);d.line(x,y+sy*g,x,y+sy*(g+N))}));
+   Y.forEach((y,j)=>{const s=j?1:-1,x=ox+B.w/2;d.line(x,y+s*g,x,y+s*(g+N))});
+   X.forEach((x,i)=>{const s=i?1:-1,y=ox+B.h/2;d.line(x+s*g,y,x+s*(g+N),y)})}
+  const blob=new Blob([d.output('arraybuffer')],{type:'application/octet-stream'}),a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);a.download='看板_'+B.w+'x'+B.h+'.'+ext;a.click();st('書き出しました: '+a.download)}
+ catch(e){console.error(e);st('書き出しに失敗しました: '+e.message)}}
+$('ai').onclick=()=>exp('ai',+$('dpi').value);
+$('pdf').onclick=()=>exp('pdf',60);
+/* ---------- 保存・読み込み / フォント登録 ---------- */
+$('sv').onclick=()=>{const j=JSON.stringify({v:1,B,cells},(k,v)=>k=='im'?undefined:v),a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([j],{type:'application/json'}));a.download='看板プロジェクト.json';a.click();st('保存しました(画像を含みます)。')};
+$('ld').onclick=()=>$('lf').click();
+$('lf').onchange=async e=>{const f=e.target.files[0];if(!f)return;
+ try{const j=JSON.parse(await f.text());B=j.B;cells=j.cells;for(const c of cells)for(const k of['bg','fg'])if(c[k])c[k].im=await ld(c[k].src);
+  $('bw').value=B.w;$('bh').value=B.h;sel=0;list();panel();redraw();st('読み込みました。')}catch(x){st('読み込みに失敗しました: '+x.message)}e.target.value=''};
+$('ff').onchange=async e=>{const f=e.target.files[0];if(!f)return;
+ try{const buf=await f.arrayBuffer(),nm='UF'+(++ufn),ff=new FontFace(nm,buf.slice(0));await ff.load();document.fonts.add(ff);
+  const fam=`"${nm}",sans-serif`;UF[fam]=opentype.parse(buf);F.push([fam,f.name.replace(/\.\w+$/,'')]);if(cells[sel])cells[sel].t.font=fam;panel();redraw();st('フォントを登録し、選択中のマスに適用しました。')}
+ catch(x){st('フォントを読み込めません(TTF/OTFのみ対応): '+x.message)}e.target.value=''};
+apply();
+</script></body></html>
